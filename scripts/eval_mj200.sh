@@ -17,7 +17,7 @@ kind_of() { case $1 in A|C) echo gauss;; L) echo latmse;; G) echo actgauss;; *) 
   for k in target weight; do for d in checkpoints/factorial_$k/[A-Z]-*-s[0-9]; do [ -f $d/actor_final.pt ] || continue
     n=$(basename $d); a=${n%%-*}; c=${n#*-}; c=${c%-s*}
     echo "results/factorial_${k}_eval_mj200.jsonl $c $(kind_of $a):$d/actor_final.pt::$n"; done; done
-} | xargs -P $PAR -L 1 bash -c 'flock logs/.lock.$(basename $0) $PY_EVAL -m omiga_rev.eval_mj200 --out $0 --cell $1 "$2"'
+} | xargs -P $PAR -L 1 bash -c '$PY_EVAL -m omiga_rev.eval_mj200 --out $0 --cell $1 "$2"'
 # the records carry eta/seed/arm fields for the analysis scripts
 $PY_EVAL - <<'EOF'
 import json, re
