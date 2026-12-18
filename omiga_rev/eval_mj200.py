@@ -13,7 +13,7 @@ Run in the evaluation environment (envs/eval_mj200.yml: gym 0.10.8 + mujoco-py 2
       det:checkpoints/.../actor_final.pt::<name> [...]
 One record per policy is appended to --out; names already present are skipped.
 """
-import argparse, json, os, time
+import argparse, fcntl, json, os, time
 import numpy as np
 import torch
 import torch.nn as nn
@@ -42,14 +42,14 @@ RULE = {"det": lambda m, x: torch.tanh(m.head(m.feat(x))),
         "actgauss": lambda m, x: m.mu_head(m.feat(x)).clamp(-1.0, 1.0)}
 
 
-def evaluate_policy(kind, path, scenario, episodes=100):
+def evaluate_policy(kind, path, scenario, episodes=100, base=BASE):
     env = OmigaMJ200(scenario)
     sd = torch.load(path, map_location="cpu")
     net = Trunk(env.obs_dim, env.act, env.n, sd["fc1.weight"].shape[0], HEADS[kind])
     net.load_state_dict(sd); net.eval()
     eye = torch.eye(env.n); rets, lens = [], []
     for i in range(episodes):
-        env.seed(BASE + i); obs = env.reset(); R = 0.0; t = 0
+        env.seed(base + i); obs = env.reset(); R = 0.0; t = 0
         for t in range(1, LIMIT + 1):
             with torch.no_grad():
                 act = RULE[kind](net, torch.cat([torch.as_tensor(np.asarray(obs, dtype=np.float32)), eye], -1)).numpy()
@@ -68,6 +68,8 @@ def main():
     p.add_argument("--out", required=True)
     p.add_argument("--cell", required=True, help="<scenario>-<conf>-<quality>, e.g. Hopper-v2-3x1-medium")
     p.add_argument("--episodes", type=int, default=100)
+    p.add_argument("--base", type=int, default=BASE, help="first environment seed; 50000 = the protocol of the paper, "
+                   "60000 = the independent episodes used to report the selected eta")
     p.add_argument("policies", nargs="+", help="kind:path::name")
     a = p.parse_args()
     scenario = a.cell.split("-")[0] + "-v2"
@@ -77,10 +79,10 @@ def main():
         if name in done:
             continue
         t0 = time.time()
-        fixed = evaluate_policy(kind, path, scenario, a.episodes)
-        rec = {"run": name, "cell": a.cell, "kind": kind, "engine": "mujoco200", "policy": path, "fixed": fixed}
-        with open(a.out, "a") as fh:
-            fh.write(json.dumps(rec) + "\n")
+        fixed = evaluate_policy(kind, path, scenario, a.episodes, a.base)
+        rec = {"run": name, "cell": a.cell, "kind": kind, "engine": "mujoco200", "base": a.base, "policy": path, "fixed": fixed}
+        with open(a.out, "a") as fh:                       # lock only the append, so that parallel jobs can share one file
+            fcntl.flock(fh, fcntl.LOCK_EX); fh.write(json.dumps(rec) + "\n"); fh.flush(); fcntl.flock(fh, fcntl.LOCK_UN)
         print(f"{name:40s} {kind:8s} ret {fixed['ret_mean']:8.1f}  surv {fixed['survival']:.2f}  "
               f"({(time.time() - t0) / 60:.1f} min)", flush=True)
 
